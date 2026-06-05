@@ -665,7 +665,7 @@ function UserDetailDrawer({ user, allSOS, onClose, onDelete, onStatusChange }) {
 function UserManagement({ onTeamsChange, allSOS }) {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [deleting, setDeleting] = useState("");
+  const [deleting, setDeleting] = useState(""); // eslint-disable-line no-unused-vars
   const [form, setForm] = useState({ name: "", email: "", password: "", role: "rescue" });
   const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState({ text: "", ok: false });
