@@ -89,36 +89,165 @@ function ResourceTracker({ sos }) {
 }
 
 // ─── Rescue Team Monitor ─────────────────────────────────────
-function RescueTeamMonitor({ teams, sos }) {
+function RescueTeamMonitor({ teams, sos, onRefresh }) {
+  const [selectedTeam, setSelectedTeam] = useState(null);
+  const [statusLoading, setStatusLoading] = useState("");
+
   const teamStats = useMemo(() => teams.map((team) => {
-    const active = sos.filter((s) => s.assignedRescueTeamName === team.name && ["assigned", "accepted"].includes(s.status));
-    const done = sos.filter((s) => s.assignedRescueTeamName === team.name && s.status === "completed");
-    return { ...team, active: active.length, completed: done.length, activeCases: active };
+    const assigned = sos.filter((s) => s.assignedRescueTeamName === team.name && s.status === "assigned");
+    const accepted = sos.filter((s) => s.assignedRescueTeamName === team.name && s.status === "accepted");
+    const completed = sos.filter((s) => s.assignedRescueTeamName === team.name && s.status === "completed");
+    const allCases = sos.filter((s) => s.assignedRescueTeamName === team.name);
+    return { ...team, assigned, accepted, completed, allCases, activeCases: [...assigned, ...accepted] };
   }), [teams, sos]);
+
+  const changeStatus = async (sosId, status, teamName = "") => {
+    try {
+      setStatusLoading(sosId + status);
+      await axios.patch(`${API}/sos/${sosId}/status`, {
+        status,
+        assignedRescueTeamName: teamName,
+        note: `Status changed to ${status} by admin`,
+      });
+      await onRefresh();
+    } catch (e) {
+      alert(e?.response?.data?.message || "Failed");
+    } finally {
+      setStatusLoading("");
+    }
+  };
+
+  const selected = selectedTeam ? teamStats.find((t) => t._id === selectedTeam) : null;
+
   return (
     <div className="panel">
-      <h2>Rescue Team Monitoring</h2>
+      <h2>🛡 Rescue Team Monitor</h2>
+
       {teamStats.length === 0 && <p className="empty">No rescue teams yet. Go to <strong>⚙️ Manage</strong> tab to add rescue teams.</p>}
+
+      {/* Team Cards Grid */}
       <div className="teamGrid">
         {teamStats.map((team) => (
-          <div key={team._id} className="teamCard">
+          <div
+            key={team._id}
+            className={`teamCard ${selectedTeam === team._id ? "teamCardSelected" : ""}`}
+            onClick={() => setSelectedTeam(selectedTeam === team._id ? null : team._id)}
+            style={{ cursor: "pointer" }}
+          >
             <div className="teamHeader">
               <span className="teamName">{team.name}</span>
-              <span className={`teamStatus ${team.active > 0 ? "teamBusy" : "teamFree"}`}>
-                {team.active > 0 ? "🔴 On Mission" : "🟢 Available"}
+              <span className={`teamStatus ${team.activeCases.length > 0 ? "teamBusy" : "teamFree"}`}>
+                {team.activeCases.length > 0 ? "🔴 On Mission" : "🟢 Available"}
               </span>
             </div>
             <p className="teamEmail">{team.email}</p>
             <div className="teamStats">
-              <span>Active: <strong>{team.active}</strong></span>
-              <span>Completed: <strong>{team.completed}</strong></span>
+              <span>📋 Assigned: <strong>{team.assigned.length}</strong></span>
+              <span>✅ Accepted: <strong>{team.accepted.length}</strong></span>
+              <span>🏁 Completed: <strong>{team.completed.length}</strong></span>
             </div>
             {team.activeCases.map((c) => (
-              <div key={c._id} className="missionChip">🚨 {c.emergencyType} — {c.latitude?.toFixed(3)}, {c.longitude?.toFixed(3)}</div>
+              <div key={c._id} className="missionChip">
+                🚨 {c.emergencyType} — {c.status} — {c.userId?.name || "Unknown"}
+              </div>
             ))}
+            <p style={{ fontSize: 11, color: "#64748b", marginTop: 8 }}>
+              {selectedTeam === team._id ? "▲ Hide details" : "▼ View all cases"}
+            </p>
           </div>
         ))}
       </div>
+
+      {/* Selected Team Detail View */}
+      {selected && (
+        <div className="panel" style={{ marginTop: 20, borderLeft: "3px solid #22c55e" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+            <h3 style={{ margin: 0, color: "#22c55e" }}>🛡 {selected.name} — Full Case History</h3>
+            <span style={{ fontSize: 12, color: "#64748b" }}>{selected.allCases.length} total cases</span>
+          </div>
+
+          {selected.allCases.length === 0 && <p className="empty">No cases assigned to this team yet.</p>}
+
+          {/* Active Cases */}
+          {selected.activeCases.length > 0 && (
+            <div style={{ marginBottom: 20 }}>
+              <p style={{ color: "#f59e0b", fontWeight: 700, fontSize: 12, textTransform: "uppercase", letterSpacing: 1, marginBottom: 10 }}>
+                🟡 Active Cases ({selected.activeCases.length})
+              </p>
+              {selected.activeCases.map((c) => (
+                <div key={c._id} className="caseCard" style={{ marginBottom: 10 }}>
+                  <div className="caseBasic" style={{ marginBottom: 8 }}>
+                    <span style={{ color: STATUS_COLORS[c.status], fontWeight: 700 }}>
+                      {c.emergencyType === "Fire" ? "🔥" : c.emergencyType === "Flood" ? "🌊" :
+                        c.emergencyType === "Earthquake" ? "🌍" : c.emergencyType === "Accident" ? "🚗" : "🚨"} {c.emergencyType}
+                    </span>
+                    <span className="status" style={{ backgroundColor: STATUS_BG[c.status], color: STATUS_COLORS[c.status] }}>{c.status}</span>
+                  </div>
+                  <div className="detailGrid" style={{ marginBottom: 8 }}>
+                    <div><span className="detailLabel">Victim</span><span className="detailVal">{c.userId?.name || "Unknown"}</span></div>
+                    <div><span className="detailLabel">Location</span><span className="detailVal">{c.latitude?.toFixed(4)}, {c.longitude?.toFixed(4)}</span></div>
+                    <div><span className="detailLabel">Time</span><span className="detailVal">{new Date(c.createdAt).toLocaleString()}</span></div>
+                    {c.notes && <div><span className="detailLabel">Notes</span><span className="detailVal">{c.notes}</span></div>}
+                  </div>
+                  {/* Status History */}
+                  {c.statusHistory?.length > 0 && (
+                    <div className="historySection" style={{ marginBottom: 8 }}>
+                      {c.statusHistory.map((h, i) => (
+                        <div key={i} className="historyRow">
+                          <span className="historyStatus" style={{ color: STATUS_COLORS[h.status] }}>{h.status}</span>
+                          <span className="historyNote">{h.note}</span>
+                          <span className="historyBy">by {h.updatedBy}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {/* Admin Actions */}
+                  <div className="actionRow" style={{ marginTop: 8 }}>
+                    <button
+                      disabled={statusLoading === c._id + "completed" || c.status === "completed"}
+                      onClick={() => changeStatus(c._id, "completed", selected.name)}
+                      style={{ background: "#16a34a", fontSize: 12, padding: "6px 14px" }}
+                    >
+                      {statusLoading === c._id + "completed" ? "..." : "✅ Mark Complete"}
+                    </button>
+                    <a
+                      href={`https://www.google.com/maps/dir/?api=1&destination=${c.latitude},${c.longitude}`}
+                      target="_blank" rel="noreferrer" className="mapsLink"
+                      style={{ fontSize: 12 }}
+                    >
+                      🗺 Maps
+                    </a>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Completed Cases */}
+          {selected.completed.length > 0 && (
+            <div>
+              <p style={{ color: "#64748b", fontWeight: 700, fontSize: 12, textTransform: "uppercase", letterSpacing: 1, marginBottom: 10 }}>
+                ✅ Completed Cases ({selected.completed.length})
+              </p>
+              {selected.completed.map((c) => (
+                <div key={c._id} style={{ backgroundColor: "#0f172a", borderRadius: 10, padding: 12, marginBottom: 8, opacity: 0.8 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span style={{ color: "#94a3b8", fontWeight: 700 }}>
+                      {c.emergencyType === "Fire" ? "🔥" : c.emergencyType === "Flood" ? "🌊" :
+                        c.emergencyType === "Earthquake" ? "🌍" : c.emergencyType === "Accident" ? "🚗" : "🚨"} {c.emergencyType}
+                    </span>
+                    <span style={{ fontSize: 11, color: "#64748b" }}>✅ {new Date(c.updatedAt).toLocaleString()}</span>
+                  </div>
+                  <div style={{ display: "flex", gap: 20, marginTop: 6, fontSize: 12, color: "#64748b" }}>
+                    <span>👤 {c.userId?.name || "Unknown"}</span>
+                    <span>📍 {c.latitude?.toFixed(4)}, {c.longitude?.toFixed(4)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -171,9 +300,10 @@ function CasesManager({ sos, teams, liveLocations, onRefresh }) {
         assignedRescueTeamName: teamName,
         note: `Status changed to ${status} by admin`,
       });
-      onRefresh();
+      await onRefresh();
     } catch (e) {
-      alert(e?.response?.data?.message || "Failed");
+      console.error("changeStatus failed:", e?.response?.status, e?.response?.data);
+      alert(e?.response?.data?.message || `Failed: ${e?.message}`);
     } finally {
       setStatusLoading("");
     }
@@ -350,8 +480,189 @@ function CasesManager({ sos, teams, liveLocations, onRefresh }) {
   );
 }
 
+// ─── Emergency Icon helper ───────────────────────────────────
+const E_ICON = { Fire:"🔥", Flood:"🌊", Earthquake:"🌍", Accident:"🚗", Medical:"🩺", "Voice Emergency":"🎙️" };
+
+// ─── User Detail Drawer ──────────────────────────────────────
+function UserDetailDrawer({ user, allSOS, onClose, onDelete, onStatusChange }) {
+  const userSOS = allSOS.filter((s) => s.userId?._id === user._id || s.userId === user._id);
+  const [statusLoading, setStatusLoading] = useState("");
+  const [filterStatus, setFilterStatus] = useState("all");
+
+  const roleBadge = { user: "#38bdf8", rescue: "#22c55e", admin: "#a78bfa" };
+  const color = roleBadge[user.role] || "#64748b";
+
+  const filtered = filterStatus === "all" ? userSOS : userSOS.filter((s) => s.status === filterStatus);
+
+  const doStatusChange = async (sosId, status) => {
+    try {
+      setStatusLoading(sosId + status);
+      await axios.patch(`${API}/sos/${sosId}/status`, { status, note: `Changed to ${status} by admin` });
+      onStatusChange();
+    } catch (e) { alert(e?.response?.data?.message || "Failed"); }
+    finally { setStatusLoading(""); }
+  };
+
+  const stats = {
+    total: userSOS.length,
+    pending: userSOS.filter(s => s.status === "pending").length,
+    active: userSOS.filter(s => ["assigned","accepted"].includes(s.status)).length,
+    completed: userSOS.filter(s => s.status === "completed").length,
+  };
+
+  return (
+    <div className="drawerOverlay" onClick={onClose}>
+      <div className="drawer" onClick={(e) => e.stopPropagation()}>
+        {/* Drawer Header */}
+        <div className="drawerHeader">
+          <div className="drawerAvatar" style={{ background: `linear-gradient(135deg, ${color}44, ${color}22)`, borderColor: color }}>
+            {user.name?.charAt(0).toUpperCase()}
+          </div>
+          <div style={{ flex: 1 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <h2 className="drawerName">{user.name}</h2>
+              <span className="rolePill" style={{ backgroundColor: color + "22", color, border: `1px solid ${color}44` }}>{user.role}</span>
+            </div>
+            <p className="drawerEmail">{user.email}</p>
+            <p className="drawerMeta">Joined: {new Date(user.createdAt).toLocaleDateString("en-IN", { day:"numeric", month:"short", year:"numeric" })}</p>
+          </div>
+          <button className="drawerClose" onClick={onClose}>✕</button>
+        </div>
+
+        {/* Mini Stats */}
+        <div className="drawerStats">
+          {[
+            { label: "Total SOS",  val: stats.total,     color: "#a78bfa" },
+            { label: "Pending",    val: stats.pending,   color: "#f59e0b" },
+            { label: "Active",     val: stats.active,    color: "#38bdf8" },
+            { label: "Completed",  val: stats.completed, color: "#22c55e" },
+          ].map((s) => (
+            <div key={s.label} className="drawerStatBox" style={{ borderColor: s.color + "44" }}>
+              <strong style={{ color: s.color }}>{s.val}</strong>
+              <span>{s.label}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* Medical Profile */}
+        {user.medicalProfile && (user.medicalProfile.bloodGroup || user.medicalProfile.allergies || user.medicalProfile.conditions) && (
+          <div className="drawerSection">
+            <p className="drawerSectionTitle">🩺 Medical Profile</p>
+            <div className="drawerMedGrid">
+              {user.medicalProfile.bloodGroup   && <div><span className="detailLabel">Blood Group</span><span className="detailVal">🩸 {user.medicalProfile.bloodGroup}</span></div>}
+              {user.medicalProfile.allergies    && <div><span className="detailLabel">Allergies</span><span className="detailVal">⚠️ {user.medicalProfile.allergies}</span></div>}
+              {user.medicalProfile.conditions   && <div><span className="detailLabel">Conditions</span><span className="detailVal">💊 {user.medicalProfile.conditions}</span></div>}
+              {user.medicalProfile.medications  && <div><span className="detailLabel">Medications</span><span className="detailVal">💉 {user.medicalProfile.medications}</span></div>}
+            </div>
+          </div>
+        )}
+
+        {/* Emergency Contacts */}
+        {user.emergencyContacts?.length > 0 && (
+          <div className="drawerSection">
+            <p className="drawerSectionTitle">📞 Emergency Contacts</p>
+            {user.emergencyContacts.map((c, i) => (
+              <div key={i} className="drawerContact">
+                <span>👤 {c.name}</span>
+                <a href={`tel:${c.phone}`} style={{ color: "#38bdf8", textDecoration: "none", fontWeight: 600 }}>📱 {c.phone}</a>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* SOS History */}
+        <div className="drawerSection">
+          <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom: 12, flexWrap:"wrap", gap: 8 }}>
+            <p className="drawerSectionTitle" style={{ margin: 0 }}>🚨 SOS History ({userSOS.length})</p>
+            <div style={{ display:"flex", gap: 6, flexWrap:"wrap" }}>
+              {["all", ...STATUS_ORDER].map((s) => (
+                <button key={s}
+                  onClick={() => setFilterStatus(s)}
+                  className={`filterBtn ${filterStatus === s ? "filterBtnActive" : ""}`}
+                  style={{ padding: "4px 10px", fontSize: 11, ...(filterStatus === s && s !== "all" ? { background: STATUS_COLORS[s] + "33", borderColor: STATUS_COLORS[s], color: STATUS_COLORS[s] } : {}) }}
+                >
+                  {s === "all" ? `All (${userSOS.length})` : `${s} (${userSOS.filter(x => x.status === s).length})`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filtered.length === 0 && <p className="empty">No SOS records found.</p>}
+
+          <div className="sosTimeline">
+            {filtered.map((sos, idx) => (
+              <div key={sos._id} className="sosTimelineItem">
+                {/* Timeline dot + line */}
+                <div className="timelineDotWrap">
+                  <div className="timelineDot" style={{ background: STATUS_COLORS[sos.status] || "#64748b", boxShadow: `0 0 8px ${STATUS_COLORS[sos.status]}66` }} />
+                  {idx < filtered.length - 1 && <div className="timelineLine" />}
+                </div>
+
+                <div className="sosCard">
+                  {/* SOS Header */}
+                  <div className="sosCardHeader">
+                    <span className="sosCardType">{E_ICON[sos.emergencyType] || "🚨"} {sos.emergencyType}</span>
+                    <span className="status" style={{ backgroundColor: STATUS_BG[sos.status], color: STATUS_COLORS[sos.status] }}>{sos.status}</span>
+                  </div>
+
+                  {/* SOS Details */}
+                  <div className="sosCardDetails">
+                    <span>📅 {new Date(sos.createdAt).toLocaleString("en-IN")}</span>
+                    <span>📍 {sos.latitude?.toFixed(4)}, {sos.longitude?.toFixed(4)}</span>
+                    {sos.assignedRescueTeamName && <span>🛡 {sos.assignedRescueTeamName}</span>}
+                    {sos.notes && <span>📝 {sos.notes}</span>}
+                    {sos.voiceEmergency && <span style={{ color:"#ec4899" }}>🎙️ Voice Emergency</span>}
+                    {sos.isFalseAlarm && <span style={{ color:"#94a3b8" }}>⚠️ False Alarm</span>}
+                  </div>
+
+                  {/* Status History Timeline */}
+                  {sos.statusHistory?.length > 0 && (
+                    <div className="statusTimeline">
+                      {sos.statusHistory.map((h, i) => (
+                        <div key={i} className="statusTimelineRow">
+                          <span className="statusDot" style={{ background: STATUS_COLORS[h.status] || "#64748b" }} />
+                          <span style={{ color: STATUS_COLORS[h.status], fontWeight: 700, fontSize: 11, minWidth: 65 }}>{h.status}</span>
+                          <span style={{ color: "#94a3b8", fontSize: 11, flex: 1 }}>{h.note}</span>
+                          <span style={{ color: "#475569", fontSize: 10, whiteSpace:"nowrap" }}>{new Date(h.updatedAt).toLocaleTimeString("en-IN", { hour:"2-digit", minute:"2-digit" })}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Actions */}
+                  <div className="sosCardActions">
+                    <a href={`https://www.google.com/maps?q=${sos.latitude},${sos.longitude}`} target="_blank" rel="noreferrer" className="mapsLink" style={{ fontSize: 12, padding:"5px 10px" }}>🗺 Map</a>
+                    {sos.imageUrl && <a href={sos.imageUrl} target="_blank" rel="noreferrer" className="imageLink" style={{ fontSize: 12, padding:"5px 10px", marginBottom: 0 }}>📷 Photo</a>}
+                    {sos.status !== "completed" && (
+                      <button
+                        disabled={statusLoading === sos._id + "completed"}
+                        onClick={() => doStatusChange(sos._id, "completed")}
+                        style={{ background:"#16a34a", color:"#fff", border:"none", borderRadius: 8, padding:"5px 12px", fontSize: 12, fontWeight: 700, cursor:"pointer", opacity: statusLoading === sos._id + "completed" ? 0.5 : 1 }}
+                      >
+                        {statusLoading === sos._id + "completed" ? "..." : "✅ Complete"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Delete User */}
+        <div style={{ padding: "0 0 8px", borderTop: "1px solid rgba(239,68,68,0.15)", paddingTop: 16, marginTop: 8 }}>
+          <button className="deleteBtn" style={{ width:"100%", padding:"10px" }}
+            onClick={() => { if(window.confirm(`Delete "${user.name}"?`)) onDelete(user._id, user.name); }}>
+            🗑 Delete This Account
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── User Management ─────────────────────────────────────────
-function UserManagement({ onTeamsChange }) {
+function UserManagement({ onTeamsChange, allSOS }) {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState("");
@@ -359,6 +670,8 @@ function UserManagement({ onTeamsChange }) {
   const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState({ text: "", ok: false });
   const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [selectedUser, setSelectedUser] = useState(null);
   const roleBadge = { user: "#38bdf8", rescue: "#22c55e", admin: "#a78bfa" };
 
   const fetchUsers = async () => {
@@ -374,35 +687,36 @@ function UserManagement({ onTeamsChange }) {
 
   const handleAdd = async (e) => {
     e.preventDefault();
-    if (!form.name || !form.email || !form.password) { setMsg({ text: "All fields are required", ok: false }); return; }
+    if (!form.name || !form.email || !form.password) { setMsg({ text: "All fields required", ok: false }); return; }
     try {
       setSubmitting(true);
       setMsg({ text: "", ok: false });
       await axios.post(`${API}/auth/register`, form);
-      setMsg({ text: `Account "${form.name}" created!`, ok: true });
+      setMsg({ text: `"${form.name}" created!`, ok: true });
       setForm({ name: "", email: "", password: "", role: "rescue" });
-      fetchUsers();
-      onTeamsChange();
+      fetchUsers(); onTeamsChange();
     } catch (e) {
-      setMsg({ text: e?.response?.data?.message || "Failed to create", ok: false });
+      setMsg({ text: e?.response?.data?.message || "Failed", ok: false });
     } finally { setSubmitting(false); }
   };
 
   const handleDelete = async (id, name) => {
-    if (!window.confirm(`Delete "${name}"? This cannot be undone.`)) return;
     try {
       setDeleting(id);
       await axios.delete(`${API}/auth/users/${id}`);
-      fetchUsers();
-      onTeamsChange();
+      setSelectedUser(null);
+      fetchUsers(); onTeamsChange();
     } catch (e) { alert("Failed to delete"); }
     finally { setDeleting(""); }
   };
 
-  const filtered = filter === "all" ? users : users.filter((u) => u.role === filter);
+  const filtered = users
+    .filter((u) => filter === "all" || u.role === filter)
+    .filter((u) => !search || u.name.toLowerCase().includes(search.toLowerCase()) || u.email.toLowerCase().includes(search.toLowerCase()));
 
   return (
     <div>
+      {/* Add Account Form */}
       <div className="panel">
         <h2>➕ Add New Account</h2>
         <form className="manageForm" onSubmit={handleAdd}>
@@ -421,34 +735,72 @@ function UserManagement({ onTeamsChange }) {
         {msg.text && <p className={msg.ok ? "successMsg" : "errorMsg"}>{msg.ok ? "✅" : "❌"} {msg.text}</p>}
       </div>
 
+      {/* Users List */}
       <div className="panel">
         <div className="manageHeader">
           <h2>👥 All Accounts ({users.length})</h2>
-          <div className="filterRow">
-            {["all", "user", "rescue", "admin"].map((r) => (
-              <button key={r} className={`filterBtn ${filter === r ? "filterBtnActive" : ""}`} onClick={() => setFilter(r)}>
-                {r.charAt(0).toUpperCase() + r.slice(1)} ({r === "all" ? users.length : users.filter((u) => u.role === r).length})
-              </button>
-            ))}
+          <div style={{ display:"flex", gap: 8, flexWrap:"wrap", alignItems:"center" }}>
+            <input
+              className="searchInput" style={{ minWidth: 180, flex: "unset" }}
+              placeholder="🔍 Search name / email"
+              value={search} onChange={(e) => setSearch(e.target.value)}
+            />
+            <div className="filterRow">
+              {["all", "user", "rescue", "admin"].map((r) => (
+                <button key={r} className={`filterBtn ${filter === r ? "filterBtnActive" : ""}`} onClick={() => setFilter(r)}>
+                  {r === "all" ? "All" : r.charAt(0).toUpperCase() + r.slice(1)}
+                  <span style={{ marginLeft: 4, opacity: 0.7 }}>({r === "all" ? users.length : users.filter((u) => u.role === r).length})</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
-        {loading ? <p className="loading">Loading users...</p> : (
-          <div className="userTable">
-            <div className="userTableHead"><span>Name</span><span>Email</span><span>Role</span><span>Action</span></div>
+
+        {loading ? <p className="loading">Loading...</p> : (
+          <div className="userCardsGrid">
             {filtered.length === 0 && <p className="empty">No accounts found.</p>}
-            {filtered.map((u) => (
-              <div key={u._id} className="userRow">
-                <span className="userName">{u.name}</span>
-                <span className="userEmail">{u.email}</span>
-                <span className="rolePill" style={{ backgroundColor: (roleBadge[u.role] || "#64748b") + "33", color: roleBadge[u.role] || "#64748b" }}>{u.role}</span>
-                <button className="deleteBtn" disabled={deleting === u._id} onClick={() => handleDelete(u._id, u.name)}>
-                  {deleting === u._id ? "..." : "Delete"}
-                </button>
-              </div>
-            ))}
+            {filtered.map((u) => {
+              const uSOS = allSOS.filter((s) => s.userId?._id === u._id || s.userId === u._id);
+              const pending = uSOS.filter(s => s.status === "pending").length;
+              const color = roleBadge[u.role] || "#64748b";
+              return (
+                <div key={u._id} className="userCard" onClick={() => setSelectedUser(u)} style={{ borderColor: color + "33", cursor:"pointer" }}>
+                  <div className="userCardTop">
+                    <div className="userCardAvatar" style={{ background: color + "22", color, borderColor: color + "55" }}>
+                      {u.name?.charAt(0).toUpperCase()}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="userCardName">{u.name}</div>
+                      <div className="userCardEmail">{u.email}</div>
+                    </div>
+                    <span className="rolePill" style={{ backgroundColor: color + "22", color, border:`1px solid ${color}44`, flexShrink: 0 }}>{u.role}</span>
+                  </div>
+                  <div className="userCardStats">
+                    <span style={{ color: "#a78bfa" }}>📡 {uSOS.length} SOS</span>
+                    {pending > 0 && <span style={{ color: "#f59e0b", fontWeight: 700 }}>⏳ {pending} pending</span>}
+                    <span style={{ color: "#22c55e" }}>✅ {uSOS.filter(s=>s.status==="completed").length} resolved</span>
+                  </div>
+                  <div className="userCardFooter">
+                    <span style={{ color:"#475569", fontSize: 11 }}>Joined {new Date(u.createdAt).toLocaleDateString("en-IN")}</span>
+                    <span style={{ color: color, fontSize: 12, fontWeight: 600 }}>View Details →</span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
+
+      {/* User Detail Drawer */}
+      {selectedUser && (
+        <UserDetailDrawer
+          user={selectedUser}
+          allSOS={allSOS}
+          onClose={() => setSelectedUser(null)}
+          onDelete={handleDelete}
+          onStatusChange={() => { onTeamsChange(); }}
+        />
+      )}
     </div>
   );
 }
@@ -464,9 +816,18 @@ export default function App() {
 
   const fetchDashboard = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
-    try { const r = await axios.get(`${API}/sos/all`); setSOS(r.data || []); } catch (e) { console.log(e); }
-    try { const r = await axios.get(`${API}/sos/analytics/summary`); setAnalytics(r.data || null); } catch (e) { console.log(e); }
-    try { const r = await axios.get(`${API}/rescue/teams`); setTeams(r.data || []); } catch (e) { console.log(e); }
+    try {
+      const [sosRes, analyticsRes, teamsRes] = await Promise.all([
+        axios.get(`${API}/sos/all`),
+        axios.get(`${API}/sos/analytics/summary`),
+        axios.get(`${API}/rescue/teams`),
+      ]);
+      setSOS(sosRes.data || []);
+      setAnalytics(analyticsRes.data || null);
+      setTeams(teamsRes.data || []);
+    } catch (e) {
+      console.log("fetchDashboard error:", e);
+    }
     setLoading(false);
   }, []);
 
@@ -484,12 +845,12 @@ export default function App() {
   const statusData = STATUS_ORDER.map((s) => ({ label: s, count: (analytics?.statusCounts || []).find((x) => x.status === s)?.count || 0 }));
   const typeData = (analytics?.emergencyTypeCounts || []).map((x) => ({ label: x.type, count: x.count }));
   const TABS = [
-    { id: "overview", label: "📊 Overview" },
-    { id: "heatmap", label: "🔥 Heatmap" },
-    { id: "teams", label: "🛡 Teams" },
+    { id: "overview",   label: "📊 Overview" },
+    { id: "heatmap",   label: "🔥 Heatmap" },
+    { id: "teams",     label: "🛡 Teams" },
     { id: "resources", label: "📦 Resources" },
-    { id: "cases", label: "🚨 Cases" },
-    { id: "manage", label: "⚙️ Manage" },
+    { id: "cases",     label: "🚨 Cases", badge: sos.filter(s => s.status === "pending").length },
+    { id: "manage",    label: "⚙️ Manage" },
   ];
 
   return (
@@ -499,25 +860,44 @@ export default function App() {
           <h1>🚨 Rescue Command Center</h1>
           <p>Live operations · Heatmaps · Team monitoring · Resource tracking</p>
         </div>
-        <div className="liveIndicator"><span className="liveDot" />LIVE</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, flexShrink: 0 }}>
+          <div style={{ textAlign: "right", fontSize: 12, color: "#64748b" }}>
+            <div style={{ color: "#a5b4fc", fontWeight: 600 }}>{new Date().toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}</div>
+            <div>Admin Panel</div>
+          </div>
+          <div className="liveIndicator"><span className="liveDot" />LIVE</div>
+        </div>
       </header>
 
       <section className="statGrid">
-        <div className="statCard"><span>Total SOS</span><strong>{analytics?.totalSOS || 0}</strong></div>
-        <div className="statCard"><span>Last 24h</span><strong>{analytics?.recentSOS || 0}</strong></div>
+        <div className="statCard" style={{ borderColor: "rgba(99,102,241,0.3)" }}>
+          <span>📡 Total SOS</span>
+          <strong style={{ background: "linear-gradient(135deg,#6366f1,#8b5cf6)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>{analytics?.totalSOS || 0}</strong>
+        </div>
+        <div className="statCard" style={{ borderColor: "rgba(56,189,248,0.3)" }}>
+          <span style={{ color: "#38bdf8" }}>⚡ Last 24h</span>
+          <strong style={{ color: "#38bdf8" }}>{analytics?.recentSOS || 0}</strong>
+        </div>
         {STATUS_ORDER.map((s) => (
-          <div className="statCard" key={s}>
+          <div className="statCard" key={s} style={{ borderColor: STATUS_COLORS[s] + "44" }}>
             <span style={{ color: STATUS_COLORS[s] }}>{s.toUpperCase()}</span>
-            <strong>{statusData.find((x) => x.label === s)?.count || 0}</strong>
+            <strong style={{ color: STATUS_COLORS[s] }}>{statusData.find((x) => x.label === s)?.count || 0}</strong>
           </div>
         ))}
-        <div className="statCard"><span>Teams</span><strong>{teams.length}</strong></div>
+        <div className="statCard" style={{ borderColor: "rgba(167,139,250,0.3)" }}>
+          <span style={{ color: "#a78bfa" }}>🛡 Teams</span>
+          <strong style={{ color: "#a78bfa" }}>{teams.length}</strong>
+        </div>
       </section>
 
       <nav className="tabNav">
         {TABS.map((t) => (
-          <button key={t.id} className={`tabBtn ${activeTab === t.id ? "tabBtnActive" : ""}`} onClick={() => setActiveTab(t.id)}>
+          <button key={t.id} className={`tabBtn ${activeTab === t.id ? "tabBtnActive" : ""}`} onClick={() => setActiveTab(t.id)}
+            style={{ position: "relative" }}>
             {t.label}
+            {t.badge > 0 && (
+              <span style={{ position: "absolute", top: 4, right: 6, background: "#ef4444", color: "#fff", fontSize: 9, fontWeight: 800, borderRadius: 999, padding: "1px 5px", lineHeight: "14px" }}>{t.badge}</span>
+            )}
           </button>
         ))}
       </nav>
@@ -532,15 +912,15 @@ export default function App() {
       {activeTab === "heatmap" && (
         <div className="panel">
           <h2>🔥 Live Heatmap — SOS Hotspots</h2>
-          <p className="heatNote">Each cell = 0.1° grid. Darker red = more emergencies.</p>
+          <p className="heatNote">Each cell = 0.1° grid. Darker red = more emergencies in that area.</p>
           <HeatGrid points={analytics?.heatmapPoints || []} />
           {Object.keys(liveLocations).length > 0 && (
             <div style={{ marginTop: 20 }}>
-              <h3 style={{ color: "#22c55e" }}>📍 Live Rescue Team Positions</h3>
+              <p style={{ color: "#22c55e", fontWeight: 700, fontSize: 13, marginBottom: 10 }}>📍 Live Rescue Team Positions</p>
               {Object.values(liveLocations).map((loc) => (
                 <div key={loc.sosId} className="typeRow">
                   <span>🚑 {loc.teamName}</span>
-                  <strong>{loc.latitude?.toFixed(4)}, {loc.longitude?.toFixed(4)}</strong>
+                  <strong style={{ color: "#22c55e" }}>{loc.latitude?.toFixed(4)}, {loc.longitude?.toFixed(4)}</strong>
                 </div>
               ))}
             </div>
@@ -548,15 +928,15 @@ export default function App() {
         </div>
       )}
 
-      {activeTab === "teams" && <RescueTeamMonitor teams={teams} sos={sos} />}
+      {activeTab === "teams" && <RescueTeamMonitor teams={teams} sos={sos} onRefresh={async () => { await fetchDashboard(true); }} />}
       {activeTab === "resources" && <ResourceTracker sos={sos} />}
 
       {activeTab === "cases" && (
         loading ? <p className="loading" style={{ padding: 20 }}>Loading cases...</p> :
-          <CasesManager sos={sos} teams={teams} liveLocations={liveLocations} onRefresh={() => fetchDashboard(true)} />
+          <CasesManager sos={sos} teams={teams} liveLocations={liveLocations} onRefresh={async () => { await fetchDashboard(true); }} />
       )}
 
-      {activeTab === "manage" && <UserManagement onTeamsChange={() => fetchDashboard(true)} />}
+      {activeTab === "manage" && <UserManagement onTeamsChange={() => fetchDashboard(true)} allSOS={sos} />}
     </div>
   );
 }
